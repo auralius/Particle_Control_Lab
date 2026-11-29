@@ -44,3 +44,21 @@
 .api-intro code,.api-compat code{color:#83edd0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 .api-compat{font-size:11px;line-height:1.55;color:#91afc3;margin:12px 0 0}
 @media(max-width:520px){.editor-toolbar{align-items:start;gap:10px;flex-wrap:wrap}.editor-toolbar-actions{justify-content:flex-start}}
+
+/* v1.6 layout update: keep experiment controls near the workspace. */
+.main-grid{align-items:start}
+.standalone-api{margin-top:18px;padding:20px 23px;border-top:1px solid #263851}
+.standalone-api .api-heading h3{font-size:20px;letter-spacing:-.02em}
+.standalone-api .api-intro,.standalone-api .api-content,.standalone-api .api-compat{font-size:12px}
+@media(min-width:900px){
+  .standalone-api .api-content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 26px;align-items:start}
+  .standalone-api .api-content>.api-return,.standalone-api .api-content>.api-compat{grid-column:1/-1}
+}
+@media(max-width:590px){.standalone-api{padding:16px 12px}.standalone-api .api-heading h3{font-size:17px}}
+
+/* Batch challenge downloads */
+.challenge-export{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:0 22px 15px;color:#a3b5cb;font-size:11px}
+.challenge-export[hidden]{display:none}
+.challenge-csv{margin-top:12px;width:100%;min-height:34px;padding:7px 8px;font-size:11px}
+#testBtn:disabled,#testZipBtn:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:590px){.challenge-export{padding:0 12px 12px}}

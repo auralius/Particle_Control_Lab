@@ -329,3 +329,43 @@ test('v1.6 failed initialization does not leave a partially loaded controller ac
   assert.equal(w.messages.at(-1).kind,'error');
   assert.match(w.messages.at(-1).message,/Load your controller first/);
 });
+
+test('batch exports all 30 seconds with original metrics and exact live trajectory', () => {
+  const cfg = {m:1,b:.7,fmax:14,dt:.02};
+  const src = `function init(){memory.n=0;} function controller(){memory.n++;return {fx: 3*(state.target.x-state.x)-2*state.vx,fy:3*(state.target.y-state.y)-2*state.vy};}`;
+  const w = makeWorker();
+  w.dispatch({kind:'load',source:src,mode:'step',config:cfg});
+  w.dispatch({kind:'test'});
+  const batch = w.messages.at(-1);
+  assert.equal(batch.kind,'test-results');
+  assert.equal(JSON.stringify(batch.config),JSON.stringify(cfg));
+  for (const result of batch.results) {
+    const h = result.history;
+    assert.equal(h.length,1501);
+    assert.equal(h[0].t,0);
+    assert(Math.abs(h.at(-1).t-30)<1e-9);
+    assert.equal(result.finalError,h[Math.round(result.seconds/cfg.dt)].error);
+    const live = makeWorker();
+    live.dispatch({kind:'load',source:src,mode:result.mode,config:cfg});
+    for(let i=0;i<1500;i++) live.dispatch({kind:'step'});
+    const frames=live.messages.filter(m=>m.kind==='frame');
+    assert.equal(frames.length,h.length);
+    for(let i=0;i<h.length;i++) {
+      const f=frames[i];
+      assert.equal(JSON.stringify(h[i]),JSON.stringify({...f.state,tx:f.target.x,ty:f.target.y,error:Math.hypot(f.target.x-f.state.x,f.target.y-f.state.y)}));
+    }
+    const window=h.slice(1,Math.round(result.seconds/cfg.dt)+1).filter(r=>r.t>=10);
+    assert(Math.abs(result.rms-Math.sqrt(window.reduce((a,r)=>a+r.error*r.error,0)/window.length))<1e-12);
+  }
+});
+
+test('batch respects selected timestep for full trajectory and aborts on late error', () => {
+  const w=makeWorker();
+  w.dispatch({kind:'load',mode:'step',config:{dt:.05},source:emptyController});
+  w.dispatch({kind:'test'});
+  assert(w.messages.at(-1).results.every(r=>r.history.length===601 && Math.abs(r.history.at(-1).t-30)<1e-9));
+  w.dispatch({kind:'load',mode:'step',config:{dt:.1},source:'function controller(){if(state.t>25) throw Error("late failure");return {fx:0,fy:0};}'});
+  w.dispatch({kind:'test'});
+  assert.equal(w.messages.at(-1).kind,'error');
+  assert.match(w.messages.at(-1).message,/late failure/);
+});

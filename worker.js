@@ -107,18 +107,26 @@ function testCase(testMode, seconds, threshold) {
   let s = P.initial(testMode);
   runtime.initialize(studentState(s, testMode, null), { ...config }, localMemory);
   let count = 0, totalSquared = 0, forceSquared = 0, lastError = 0;
-  const steps = Math.round(seconds / config.dt);
+  const evaluationSteps = Math.round(seconds / config.dt);
+  const steps = Math.round(P.DURATION / config.dt);
+  const initialTarget = P.targetAt(s.t, testMode, null);
+  const history = [{ ...s, tx: initialTarget.x, ty: initialTarget.y,
+    error: Math.hypot(initialTarget.x - s.x, initialTarget.y - s.y) }];
   for (let k = 0; k < steps; k++) {
     const request = validateForces(runtime.invoke(
       studentState(s, testMode, null), { ...config }, localMemory));
     const out = P.step(s, request, config, testMode, null);
     s = out.state;
-    lastError = out.error;
-    if (s.t >= 10) { count++; totalSquared += lastError * lastError;
-      forceSquared += out.effort * out.effort; }
+    history.push({ ...s, tx: out.target.x, ty: out.target.y, error: out.error });
+    // Preserve the original challenge scoring horizon, while exporting the full run.
+    if (k < evaluationSteps) {
+      lastError = out.error;
+      if (s.t >= 10) { count++; totalSquared += lastError * lastError;
+        forceSquared += out.effort * out.effort; }
+    }
   }
   const rms = Math.sqrt(totalSquared / Math.max(count, 1));
-  return { mode: testMode, seconds, rms, finalError: lastError,
+  return { mode: testMode, seconds, rms, finalError: lastError, history,
     forceRms: Math.sqrt(forceSquared / Math.max(count, 1)),
     passed: testMode === 'circle' ? rms < threshold : lastError < threshold,
     threshold, criterion: testMode === 'circle' ? 'RMS tracking error (t ≥ 10 s)' : 'Final position error' };
@@ -157,7 +165,7 @@ self.onmessage = function (event) {
         self.postMessage({ kind: 'test-start' });
         const results = [testCase('step', 20, 0.3), testCase('switch', 22, 0.3),
           testCase('circle', 24, 1.1), testCase('wind', 20, 0.4)];
-        self.postMessage({ kind: 'test-results', results });
+        self.postMessage({ kind: 'test-results', results, config: { ...config } });
         break;
     }
   } catch (err) { stop(); self.postMessage({ kind: 'error', message: String(err.message || err) }); }

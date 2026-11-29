@@ -25,8 +25,7 @@ function P() {
 function controller() {
   const p = P();
   return { fx: p.fx, fy: p.fy };
-}`;  // Safe fallback for recovering from an unresponsive student controller.
-  const noControlCode = 'function controller() { return { fx: 0, fy: 0 }; }';
+}`;
   const world = $('world'), worldCtx = world.getContext('2d');
   const chart = $('errorChart'), chartCtx = chart.getContext('2d');
   let worker = null;
@@ -35,7 +34,10 @@ function controller() {
   let disturbance = { fx: 0, fy: 0 };
   let metrics = {};
   let history = [];
+  let challengeResults = [];
+  let challengeRunning = false;
   let dirty = false;
+  let loadedSource = null;
   let pendingAction = null;
   let status = 'ready';
   let lastWorkerMessage = Date.now();
@@ -52,6 +54,7 @@ function controller() {
     el.className = 'editor-helper' + (type ? ' ' + type : '');
   }
   function send(kind, data = {}) {
+    if (kind === 'load') loadedSource = data.source;
     if (worker) worker.postMessage({ kind, ...data });
   }
   function showLocalServerHelp() {
@@ -66,7 +69,7 @@ function controller() {
       return false;
     }
     try {
-      worker = new Worker('./worker.js?v=1.6');
+      worker = new Worker('./worker.js?v=1.6-csv');
     } catch (err) {
       displayStatus('Worker unavailable', 'error');
       message('Could not start the controller worker: ' + (err.message || err) + '. Try serving the project via python3 -m http.server 8000.', 'error');
@@ -77,7 +80,7 @@ function controller() {
       lastWorkerMessage = Date.now();
       const info = evt.data || {};
       if (info.kind === 'frame') {
-        if (info.reason === 'reset') { history = []; $('testResults').innerHTML = '<div class="empty-tests">Run the four challenges to see your results here.</div>'; }
+        if (info.reason === 'reset') { history = []; clearChallenges(); }
         current = info.state; target = info.target; disturbance = info.disturbance;
         metrics = info.metrics;
         if (info.reason !== 'target') {
@@ -86,24 +89,27 @@ function controller() {
         }
         updateMetrics(); requestDraw();
       } else if (info.kind === 'ready') {
-        dirty = false;
-        message('Controller initialized. Press Run, Step, or run the challenges.', 'success');
+        dirty = $('codeEditor').value !== loadedSource;
+        message(dirty ? 'Controller changed during loading. Run or Apply to compile the new controller.' : 'Controller initialized. Press Run, Step, or run the challenges.', dirty ? '' : 'success');
         displayStatus('Ready');
-        if (pendingAction) { const action = pendingAction; pendingAction = null; send(action); }
+        if (pendingAction) { const action = pendingAction; pendingAction = null; if (!dirty) send(action); }
       } else if (info.kind === 'running') displayStatus('Simulating', 'running');
       else if (info.kind === 'paused') displayStatus('Paused');
       else if (info.kind === 'done') { displayStatus('Completed'); message('Run complete. Export your measurements as CSV.', 'success'); }
       else if (info.kind === 'error') {
-        pendingAction = null; displayStatus('Error', 'error'); message(info.message || 'Unknown controller error', 'error');
+        pendingAction = null; if (challengeRunning) clearChallenges('Challenge failed. Correct the controller and run the tests again.');
+        displayStatus('Error', 'error'); message(info.message || 'Unknown controller error', 'error');
       } else if (info.kind === 'test-start') {
         displayStatus('Testing', 'running');
-        $('testResults').innerHTML = '<div class="empty-tests">Running four offline challenges…</div>';
+        clearChallenges('Running four offline challenges…', true);
       } else if (info.kind === 'test-results') {
-        displayStatus('Ready'); renderTests(info.results);
+        displayStatus('Ready');
+        if (dirty) clearChallenges('Controller changed. Run the challenges again.');
+        else renderTests(info.results, info.config);
       }
     };
     worker.onerror = evt => {
-      pendingAction = null;
+      pendingAction = null; clearChallenges('Worker error. Run the challenges again.');
       displayStatus('Worker error', 'error');
       message('Controller worker failed: ' + (evt.message || 'Could not load worker.js') + '. Make sure worker.js and physics.js are in the same folder and the page is served over http://localhost.', 'error');
     };
@@ -131,6 +137,7 @@ function controller() {
   }
   function apply(next = null) {
     sanitizeUi(); updateDtLabels(); pendingAction = next;
+    clearChallenges();
     displayStatus('Loading', 'loading'); message('Compiling controller…');
     // Terminate previous worker: frees a blocked or stale controller.
     const workerStarted = createWorker();
@@ -139,7 +146,13 @@ function controller() {
     persistEditor();
     stageHint();
   }
-  function runOrStep(action) { if (dirty) apply(action); else send(action); }
+  function runOrStep(action) {
+    if (action === 'test') {
+      if (challengeRunning || status === 'loading') return;
+      if (dirty || !worker) apply(action);
+      else { clearChallenges('Running four offline challenges…', true); send(action); }
+    } else if (dirty || !worker) apply(action); else send(action);
+  }
   function updateMetrics() {
     const err = Math.hypot(target.x-current.x,target.y-current.y);
     $('metricError').textContent = err.toFixed(2);
@@ -257,25 +270,72 @@ function controller() {
   }
   let queued=false;
   function requestDraw(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;drawWorld();drawChart();});}
-  function renderTests(data) {
+  function clearChallenges(text = 'Run the four challenges to see your results here.', running = false) {
+    challengeResults = []; challengeRunning = running;
+    $('testBtn').disabled = running;
+    $('testZipBtn').disabled = true; $('challengeExport').hidden = true;
+    $('testResults').innerHTML = '<div class="empty-tests"></div>';
+    $('testResults').firstElementChild.textContent = text;
+  }
+  function renderTests(data, cfg) {
+    challengeResults = data; challengeRunning = false; $('testBtn').disabled = false;
     const names={step:'Reach a fixed target',switch:'Recover after reversal',circle:'Track a moving target',wind:'Reject an external force'};
     const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
     $('testResults').innerHTML=data.map(t=>`<div class="test-card ${t.passed?'passed':'failed'}">
       <h3>${esc(names[t.mode])}</h3><span class="result-status">${t.passed?'✓ TARGET MET':'○ KEEP TUNING'}</span>
       <strong>${(t.mode==='circle'?t.rms:t.finalError).toFixed(3)} <small style="display:inline">m</small></strong>
-      <small>${esc(t.criterion)}</small><small class="cutoff">Goal: &lt; ${t.threshold.toFixed(2)} m · ${t.seconds}s run</small>
+      <small>${esc(t.criterion)}</small><small class="cutoff">Goal: &lt; ${t.threshold.toFixed(2)} m · ${t.mode==='circle'?'through':'evaluated at'} ${t.seconds}s</small>
+      <button type="button" class="soft-btn challenge-csv" data-mode="${esc(t.mode)}">↓ ${esc(t.mode)}.csv</button>
     </div>`).join('');
+    const assignment = cfg && cfg.m === 1 && cfg.b === 0.7 && cfg.fmax === 14 && cfg.dt === 0.02;
+    $('challengeExportInfo').textContent = assignment
+      ? 'Full 30 s per scenario · assignment settings matched · 1,501 data rows per CSV'
+      : 'Full 30 s per scenario · not the assignment settings (m=1, b=0.7, fmax=14, Ts=20 ms).';
+    $('challengeExport').hidden = false; $('testZipBtn').disabled = false;
     const count=data.filter(t=>t.passed).length;
     message(`Challenges completed: ${count} of ${data.length} goals met. You can tune gains and retry.`,count===data.length?'success':'');
   }
   function exportCsv() {
     if(history.length < 2)return;
+    download('particlelab-response.csv',csvText(history),'text/csv');
+  }
+  function csvText(samples) {
     const header='t_s,x_m,y_m,target_x_m,target_y_m,vx_mps,vy_mps,Fx_N,Fy_N,error_m';
-    const rows=history.map(s=>[s.t,s.x,s.y,s.tx,s.ty,s.vx,s.vy,s.fx,s.fy,s.error].map(v=>Number(v).toFixed(6)).join(','));
-    download('particlelab-response.csv',[header,...rows].join('\n'),'text/csv');
+    const rows=samples.map(s=>[s.t,s.x,s.y,s.tx,s.ty,s.vx,s.vy,s.fx,s.fy,s.error].map(v=>Number(v).toFixed(6)).join(','));
+    return [header,...rows].join('\n');
+  }
+  // Small dependency-free ZIP writer (stored files, CRC-32, ASCII filenames).
+  function csvZip(results) {
+    const encoder = new TextEncoder(), parts = [], central = [];
+    let offset = 0, centralSize = 0;
+    function crc32(bytes) {
+      let crc = 0xffffffff;
+      for (const b of bytes) {
+        crc ^= b;
+        for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+    for (const result of results) {
+      const name = encoder.encode(result.mode + '.csv'), bytes = encoder.encode(csvText(result.history));
+      const crc = crc32(bytes);
+      const local = new Uint8Array(30), l = new DataView(local.buffer);
+      l.setUint32(0,0x04034b50,true); l.setUint16(4,20,true); l.setUint16(12,33,true);
+      l.setUint32(14,crc,true); l.setUint32(18,bytes.length,true); l.setUint32(22,bytes.length,true); l.setUint16(26,name.length,true);
+      const dir = new Uint8Array(46), d = new DataView(dir.buffer);
+      d.setUint32(0,0x02014b50,true); d.setUint16(4,20,true); d.setUint16(6,20,true); d.setUint16(14,33,true);
+      d.setUint32(16,crc,true); d.setUint32(20,bytes.length,true); d.setUint32(24,bytes.length,true);
+      d.setUint16(28,name.length,true); d.setUint32(42,offset,true);
+      parts.push(local,name,bytes); central.push(dir,name);
+      offset += local.length+name.length+bytes.length; centralSize += dir.length+name.length;
+    }
+    const end = new Uint8Array(22), e = new DataView(end.buffer);
+    e.setUint32(0,0x06054b50,true); e.setUint16(8,results.length,true); e.setUint16(10,results.length,true);
+    e.setUint32(12,centralSize,true); e.setUint32(16,offset,true);
+    return new Blob([...parts,...central,end],{type:'application/zip'});
   }
   function download(name,contents,mime){
-    const blob=new Blob([contents],{type:mime+';charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+    const blob=contents instanceof Blob ? contents : new Blob([contents],{type:mime+';charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
     a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   function persistEditor(){try{localStorage.setItem(savedKey,$('codeEditor').value)}catch(e){/* disabled storage */}}
@@ -298,7 +358,7 @@ function controller() {
     handleQuery(); updateDtLabels();
     $('codeEditor').value=loadSaved() ?? starterCode;
     lineNumbers();stageHint();
-    $('codeEditor').addEventListener('input',()=>{dirty=true;lineNumbers();message('Unsaved changes. Run or Apply to compile the new controller.');persistEditor();});
+    $('codeEditor').addEventListener('input',()=>{dirty=true;clearChallenges('Controller changed. Run the challenges again.', challengeRunning);lineNumbers();message('Unsaved changes. Run or Apply to compile the new controller.');persistEditor();});
     $('codeEditor').addEventListener('scroll',lineNumbers);
     $('codeEditor').addEventListener('keydown',e=>{
       if(e.key==='Tab'){
@@ -309,7 +369,7 @@ function controller() {
     $('restoreBtn').addEventListener('click',()=>{
       if($('codeEditor').value !== starterCode &&
         !confirm('Discard your current code and restore the P controller starter?'))return;
-      $('codeEditor').value=starterCode;dirty=true;lineNumbers();persistEditor();message('Starter restored. Press Run or Apply to compile.');
+      $('codeEditor').value=starterCode;dirty=true;clearChallenges('Controller changed. Run the challenges again.', challengeRunning);lineNumbers();persistEditor();message('Starter restored. Press Run or Apply to compile.');
     });
     $('applyBtn').addEventListener('click',()=>apply());
     $('runBtn').addEventListener('click',()=>runOrStep('start'));
@@ -321,6 +381,15 @@ function controller() {
     for(const id of ['modeSelect','massInput','dampingInput','forceInput','dtSelect'])$(id).addEventListener('change',()=>apply());
     $('saveBtn').addEventListener('click',()=>download('student-controller.js',$('codeEditor').value+'\n','text/javascript'));
     $('csvBtn').addEventListener('click',exportCsv);
+    $('testZipBtn').addEventListener('click',()=>{
+      if (challengeResults.length === 4) download('particlelab-challenges.zip',csvZip(challengeResults),'application/zip');
+    });
+    $('testResults').addEventListener('click',event=>{
+      const button=event.target.closest('button[data-mode]');
+      if (!button) return;
+      const result=challengeResults.find(t=>t.mode===button.dataset.mode);
+      if (result) download(result.mode+'.csv',csvText(result.history),'text/csv');
+    });
     $('shareBtn').addEventListener('click',async()=>{
       sanitizeUi();const url=new URL(location.href),cfg=readConfig();
       url.searchParams.set('task',$('modeSelect').value);url.searchParams.set('m',cfg.m);url.searchParams.set('b',cfg.b);url.searchParams.set('fmax',cfg.fmax);url.searchParams.set('dt',cfg.dt);
@@ -336,15 +405,15 @@ function controller() {
     window.addEventListener('resize',requestDraw);
     setInterval(()=>{
       if (status === 'loading' && worker && Date.now()-lastWorkerMessage > 5000) {
-        worker.terminate(); worker = null; pendingAction = null;
+        worker.terminate(); worker = null; pendingAction = null; clearChallenges();
         displayStatus('Controller timed out', 'error');
         message('The controller did not finish loading within 5 s. Check the code for a long loop at the top level, then click Apply & reset. If running locally, start the HTTP server as described in the README.', 'error');
         dirty = true;
       }
       if ((status==='running') && Date.now()-lastWorkerMessage>5000) {
         displayStatus('Error','error');message('Controller did not respond. Worker restarted. Check for infinite loops.','error');
-        createWorker();send('load',{source:noControlCode,config:readConfig(),mode:$('modeSelect').value});
-        dirty=true;
+        clearChallenges('Controller timed out. Apply your controller and try again.');
+        if (worker) worker.terminate(); worker = null; pendingAction = null; dirty=true;
       }
     },1000);
     displayStatus('Loading', 'loading');

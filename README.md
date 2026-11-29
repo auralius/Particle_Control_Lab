@@ -93,7 +93,7 @@ You can still omit `init()` and use `if (memory.sum === undefined) { memory.sum 
 
 ## Controller API
 
-**Start with the always-visible “Controller API reference” beneath the editor.** It lists all `state` fields (and units), `params.m`, `params.b`, `params.fmax`, the selected `params.dt`, and `memory` persistence/reset behavior. The editor toolbar has an **API reference ↓** jump link, so this table is easy to find on smaller screens. It also explains the required `{ fx, fy }` return value. The full field reference remains available, and v1.6 additionally documents both standard callbacks.
+**Start with the “Controller API reference” below the experiment and challenge panels.** It lists all `state` fields (and units), `params.m`, `params.b`, `params.fmax`, the selected `params.dt`, and `memory` persistence/reset behavior. The editor toolbar has an **API reference ↓** jump link, so this table is easy to find on smaller screens. It also explains the required `{ fx, fy }` return value. The full field reference remains available, and v1.6 additionally documents both standard callbacks.
 
 
 ### Custom helpers with globally accessible context
@@ -209,6 +209,10 @@ This is a **numerical approximation**, not the exact zero-order-hold discretizat
 Click **Run simulation**, **Step +[selected Ts]**, or **Run 4 tests**. Use **Save .js** to submit your code and **Export CSV** to analyze tracking error, overshoot, and settling. The editor autosaves to the current browser only; it does not submit code to GitHub.
 
 You can share an instructor-defined experiment by adding URL parameters, e.g. `?task=wind&m=2&b=0.5&fmax=10&dt=0.05`.
+
+### Batch assignment CSV export
+
+Click **Run 4 tests** to execute the current controller independently in all four scenarios with fresh script scope and memory. Each trajectory covers the full 30 seconds, even though the original browser metrics retain their 20/22/24/20 s evaluation horizons. Failed learning targets are still exportable. Download each named CSV from its result card, or click **Download 4 CSVs (.zip)** and extract `step.csv`, `switch.csv`, `circle.csv`, and `wind.csv` into your submission folder. The CSV format is identical to the manual export, including the initial sample and the applied (saturated) forces. At 20 ms each file has 1,501 data rows plus its header. For graded work use m=1 kg, b=0.7 N·s/m, fmax=14 N, and dt=0.020 s. The batch uses your selected parameters and indicates whether they match the assignment; it does not automatically change them. Editing or resetting the controller clears the previous batch results. Submit your controller code and reflection separately.
 
 ## Publish on GitHub Pages
 
